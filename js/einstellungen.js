@@ -15,7 +15,7 @@ const SET_PAGES = [
   { key: 'schuljahr',   title: 'Schuljahr',        sub: 'Ferien, Zeugniskonferenz, Halbjahr' },
   { key: 'stundenplan', title: 'Stundenplan',      sub: 'Rhythmus und Stundenzeiten' },
   { key: 'darstellung', title: 'Darstellung',      sub: 'Hell/Dunkel, Notentabelle, Planung' },
-  { key: 'noten',       title: 'Noten',            sub: 'Kategorien, Vorgaben für neue Kurse' },
+  { key: 'noten',       title: 'Noten',            sub: 'Kategorien, Bewertungsbögen, Vorgaben' },
   { key: 'raster',      title: 'Bewertungsraster', sub: 'Vorlagen für Einschätzungen' },
   { key: 'sicherheit',  title: 'Sicherheit',       sub: 'App-Sperre' },
   { key: 'daten',       title: 'Daten',            sub: 'Backup, Sicherungsstände, Speicher' },
@@ -321,6 +321,12 @@ function setNoten(body) {
       <div class="hint" style="margin-top:8px">Eigene Kategorien stehen allen Kursen zur Verfügung. Im Kurs nimmst du sie unter <b>Mehr → Kurs bearbeiten</b> auf und legst die Gewichtung fest — oder direkt über <b>+ Leistung → Kategorie-Note</b>.</div>
     </section>
     <section class="set-card">
+      <h2>Bewertungsbögen</h2>
+      <div class="chip-list" id="stList">${schemeTplListHtml()}</div>
+      <div style="margin-top:12px"><button class="btn small" id="stNew">+ Neue Vorlage</button></div>
+      <div class="hint" style="margin-top:8px">Ab wie viel Prozent welche Note gilt. Neue Klassenarbeiten und Tests starten mit der Standard-Vorlage; im Bewertungsbogen lässt sich jederzeit eine andere einsetzen. Änderungen an einer Vorlage betreffen bestehende Klassenarbeiten nicht.</div>
+    </section>
+    <section class="set-card">
       <h2>Vorgaben für neue Kurse</h2>
       <div class="field"><label>Notensystem</label>
         ${pdSeg('mScale', [['punkte', 'Punkte 0–15'], ['noten', 'Noten 1–6 mit Tendenz']], cd0.scale === 'noten' ? 'noten' : 'punkte')}</div>
@@ -341,6 +347,7 @@ function setNoten(body) {
   document.getElementById('kNew').onclick = () => openCategoryForm(null, () => { closeModal(); renderSettings(); }, closeModal);
   body.querySelectorAll('[data-kedit]').forEach(b => b.onclick = () => openCategoryForm(b.dataset.kedit, () => { closeModal(); renderSettings(); }, closeModal));
   body.querySelectorAll('[data-kdel]').forEach(b => b.onclick = () => openCategoryDelete(b.dataset.kdel));
+  bindSchemeTplList();
 
   const cd = courseDefaults();
   const wl = STD_CATS.concat(list).map(k => ({ id: k.id, weight: cd.catWeights[k.id] || 0 }));
@@ -351,6 +358,49 @@ function setNoten(body) {
       data.meta.courseDefaults = Object.assign({}, data.meta.courseDefaults || {}, { catWeights: cw, weightWritten: cw.schriftlich || 0 });
       save();
     },
+  });
+}
+/* Vorlagen für Bewertungsbögen (Prozent → Note). Der eingebaute Standard
+   ist fest, lässt sich aber duplizieren; Standard für neue Klassenarbeiten
+   kann jede Vorlage sein. */
+function schemeTplListHtml() {
+  const defId = defaultSchemeTemplate().id;
+  return allSchemeTemplates().map(t => {
+    const isDef = t.id === defId;
+    const bad = schemeOrderIssues(t.scheme).length;
+    return `<div class="chip rs-tpl">
+      <div class="chip-main"><b>${esc(t.name)}${isDef ? ' <span class="pill">Standard</span>' : ''}</b>
+        <span>${t.builtin ? 'fest eingebaut · ' : ''}${schemeSummary(t.scheme)}${bad ? ' · <span style="color:var(--amber)">Reihenfolge prüfen</span>' : ''}</span></div>
+      <div class="set-buttons">
+        ${isDef ? '' : `<button class="btn small" data-st="def" data-id="${esc(t.id)}">Als Standard</button>`}
+        ${t.builtin ? '' : `<button class="btn small" data-st="edit" data-id="${esc(t.id)}">Ändern</button>`}
+        <button class="btn small" data-st="dup" data-id="${esc(t.id)}">Duplizieren</button>
+        ${t.builtin ? '' : `<button class="btn small danger" data-st="del" data-id="${esc(t.id)}">Löschen</button>`}
+      </div></div>`;
+  }).join('');
+}
+function bindSchemeTplList() {
+  const refresh = () => { const el = document.getElementById('stList'); if (!el) return; el.innerHTML = schemeTplListHtml(); bindSchemeTplList(); };
+  document.getElementById('stNew').onclick = () => openSchemeTemplateForm(null, { onDone: refresh });
+  document.querySelectorAll('#stList [data-st]').forEach(b => b.onclick = () => {
+    const t = allSchemeTemplates().find(x => x.id === b.dataset.id); if (!t) return;
+    const act = b.dataset.st;
+    if (act === 'def') {
+      if (t.builtin) delete data.meta.defaultSchemeId; else data.meta.defaultSchemeId = t.id;
+      save(); refresh(); toast(`„${t.name}" ist jetzt Standard für neue Klassenarbeiten.`);
+    } else if (act === 'edit') openSchemeTemplateForm(t.id, { onDone: refresh });
+    else if (act === 'dup') openSchemeTemplateForm(null, { scheme: t.scheme, name: t.name + ' (Kopie)', onDone: refresh });
+    else if (act === 'del') {
+      const wasDef = data.meta.defaultSchemeId === t.id;
+      modal('Vorlage löschen?', `<p><b>${esc(t.name)}</b> wird gelöscht. Bestehende Klassenarbeiten und Tests behalten ihren Bewertungsbogen.${wasDef ? ' Neue starten danach wieder mit dem eingebauten Standard.' : ''}</p>`, [
+        { label: 'Abbrechen', onClick: closeModal },
+        { label: 'Löschen', cls: 'danger', onClick: () => {
+          data.meta.schemeTemplates = schemeTemplates().filter(x => x.id !== t.id);
+          if (wasDef) delete data.meta.defaultSchemeId;
+          save(); closeModal(); refresh(); toast(`„${t.name}" gelöscht.`);
+        }},
+      ]);
+    }
   });
 }
 /* Eigene Kategorie löschen. Was darin steht (Noten, Bonus, Zwischenstände)

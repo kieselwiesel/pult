@@ -1,7 +1,14 @@
 {
-  "version": "1.1.0",
-  "date": "2026-11-13",
+  "version": "1.1.5",
+  "date": "2026-11-27",
   "changelog": [
+    {
+      "version": "1.1.5",
+      "date": "2026-11-27",
+      "changes": [
+        "Vorlagen für Bewertungsbögen (ab wie viel Prozent welche Note): unter Einstellungen → Noten anlegen und eine davon als Standard für neue Klassenarbeiten und Tests festlegen. Im Bewertungsbogen lässt sich eine Vorlage einsetzen oder der aktuelle Bogen als Vorlage speichern."
+      ]
+    },
     {
       "version": "1.1.0",
       "date": "2026-11-13",

@@ -954,6 +954,97 @@ function schemeGrade(scheme, percent) {
   for (const row of scheme) if (percent >= row.minPercent) return row.points;
   return 0;
 }
+
+/* ---------- Vorlagen für Bewertungsbögen ----------
+   data.meta.schemeTemplates = [{ id, name, scheme: [{ points, minPercent }] }]
+   data.meta.defaultSchemeId = Vorlage, mit der neue Klassenarbeiten/Tests
+   starten; fehlt sie (oder wurde gelöscht), gilt der eingebaute Standard.
+   Eine Klassenarbeit bekommt immer eine Kopie — spätere Änderungen an der
+   Vorlage verändern keine bestehenden Noten. */
+const BUILTIN_SCHEME_ID = 'std';
+const cloneScheme = s => s.map(r => ({ points: r.points, minPercent: r.minPercent }));
+function schemeTemplates() { return Array.isArray(data.meta.schemeTemplates) ? data.meta.schemeTemplates : []; }
+function allSchemeTemplates() {
+  return [{ id: BUILTIN_SCHEME_ID, name: 'Standard', scheme: STANDARD_SCHEME, builtin: true }].concat(schemeTemplates());
+}
+function defaultSchemeTemplate() {
+  const all = allSchemeTemplates();
+  return all.find(t => t.id === data.meta.defaultSchemeId) || all[0];
+}
+const defaultScheme = () => cloneScheme(defaultSchemeTemplate().scheme);
+function schemeEquals(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((r, i) => r.points === b[i].points && Number(r.minPercent) === Number(b[i].minPercent));
+}
+const matchingSchemeTemplate = scheme => allSchemeTemplates().find(t => schemeEquals(t.scheme, scheme)) || null;
+/* Stufe mit höherer Punktzahl, aber niedrigerer Grenze als eine darunter —
+   dann wäre die untere Note nie erreichbar. Liefert die betroffenen Punkte. */
+function schemeOrderIssues(scheme) {
+  const out = [];
+  for (let i = 1; i < scheme.length; i++) if (Number(scheme[i].minPercent) > Number(scheme[i - 1].minPercent)) out.push(scheme[i].points);
+  return out;
+}
+/* Kurzbeschreibung: wichtige Grenzen auf einen Blick */
+function schemeSummary(scheme) {
+  return [15, 5, 1].map(p => {
+    const r = scheme.find(x => x.points === p);
+    return r ? `${pad2(p)} ab ${fmtNum(r.minPercent)} %` : '';
+  }).filter(Boolean).join(' · ');
+}
+
+/* <option>-Liste: passende Vorlage vorgewählt, sonst „Angepasst" */
+function schemeTplOptions(scheme) {
+  const cur = matchingSchemeTemplate(scheme), defId = defaultSchemeTemplate().id;
+  return (cur ? '' : '<option value="" selected>Angepasst</option>') + allSchemeTemplates().map(t =>
+    `<option value="${esc(t.id)}" ${cur && cur.id === t.id ? 'selected' : ''}>${esc(t.name)}${t.id === defId ? ' (Standard)' : ''}</option>`).join('');
+}
+/* Vorlage anlegen oder bearbeiten. opts.scheme: Startwerte (neue Vorlage),
+   opts.onDone(rec): nach dem Speichern. */
+function openSchemeTemplateForm(id, opts) {
+  opts = opts || {};
+  const t = id ? schemeTemplates().find(x => x.id === id) : null;
+  const work = cloneScheme(t ? t.scheme : (opts.scheme || defaultScheme()));
+  const isDefault = t && data.meta.defaultSchemeId === t.id;
+  const row = (r, i) => `<label class="stg-row" data-i="${i}">
+      <span class="sr-note">${pad2(r.points)}<small>${NOTE_MAP[r.points]}</small></span>
+      <span class="stg-in"><input type="number" min="0" max="100" step="1" value="${r.minPercent}" ${r.points === 0 ? 'disabled title="Unter allen Grenzen gibt es 0 Punkte."' : ''}><i>%</i></span>
+    </label>`;
+  modal(t ? 'Vorlage bearbeiten' : 'Neue Vorlage', `
+    <div class="field"><label>Name</label><input id="stName" type="text" maxlength="40" value="${esc(t ? t.name : (opts.name || ''))}" placeholder="z. B. Sek I streng, Abitur, Vokabeltest"></div>
+    <div class="field"><label>Ab wie viel Prozent welche Note</label>
+      <div class="stg-grid">${work.map(row).join('')}</div>
+      <div class="hint" id="stWarn"></div>
+    </div>
+    <label class="check-row"><input type="checkbox" id="stDefault" ${isDefault || opts.makeDefault ? 'checked' : ''}><span>Als Standard für neue Klassenarbeiten und Tests</span></label>`, [
+    { label: 'Abbrechen', onClick: closeModal },
+    { label: 'Speichern', cls: 'primary', onClick: () => {
+      const name = val('stName').trim();
+      if (!name) return toast('Bitte einen Namen angeben.');
+      const clash = allSchemeTemplates().some(x => x.id !== id && x.name.toLowerCase() === name.toLowerCase());
+      if (clash) return toast('Diesen Namen gibt es schon.');
+      if (!Array.isArray(data.meta.schemeTemplates)) data.meta.schemeTemplates = [];
+      let rec = t;
+      if (rec) { rec.name = name; rec.scheme = cloneScheme(work); }
+      else { rec = { id: 'b' + uid(), name, scheme: cloneScheme(work) }; data.meta.schemeTemplates.push(rec); }
+      if (document.getElementById('stDefault').checked) data.meta.defaultSchemeId = rec.id;
+      else if (data.meta.defaultSchemeId === rec.id) delete data.meta.defaultSchemeId;
+      save(); closeModal();
+      toast(`Vorlage „${name}" gespeichert.`);
+      if (opts.onDone) opts.onDone(rec);
+    }},
+  ]);
+  const warn = () => {
+    const bad = schemeOrderIssues(work);
+    document.getElementById('stWarn').innerHTML = bad.length
+      ? `<span style="color:var(--g-low-fg)">Achtung: ${bad.map(pad2).join(', ')} ${bad.length === 1 ? 'liegt' : 'liegen'} höher als die nächstbessere Note — diese ist dann nicht erreichbar.</span>`
+      : 'Höhere Noten brauchen mindestens so viel Prozent wie die darunter.';
+  };
+  document.querySelectorAll('.stg-row').forEach(el => {
+    const i = +el.dataset.i;
+    el.querySelector('input').oninput = e => { work[i].minPercent = clamp(Math.round(Number(e.target.value) || 0), 0, 100); warn(); };
+  });
+  warn();
+}
 /* Punktgrenze einer Notenstufe: exakt (2 Nachkommastellen) und auf halbe
    Punkte aufgerundet — so viele Punkte braucht es tatsächlich für die Note.
    „Knapp" heißt: die exakte Grenze liegt nur wenig über einer halben Stufe,
@@ -2216,7 +2307,7 @@ function createKA(c, type) {
         { id: uid(), label: 'Aufgabe 2', max: 10 },
         { id: uid(), label: 'Aufgabe 3', max: 10 },
       ],
-      scheme: STANDARD_SCHEME.map(r => ({ ...r })),
+      scheme: defaultScheme(),
     },
   };
   hy.columns.push(col);
@@ -2389,7 +2480,12 @@ function renderKaBewertung(c, col) {
           <div class="scheme-head"><span>Punkte</span><span>ab Prozent</span><span>%</span><span>ab Rohpunkten</span></div>
           <div id="schemeList">${schemeRows}</div>
           <div class="hint">Rohpunkte: exakte Grenze → auf halbe Punkte aufgerundet. <span class="sr-pts tight">Rot</span> = knapp über einer halben Stufe, ggf. Prozentwert anpassen.</div>
-          <button class="btn small" id="kaStdScheme" style="margin-top:10px">Standardvorschlag einsetzen</button>
+          <div class="ka-tpl">
+            <label for="kaTpl">Vorlage</label>
+            <select id="kaTpl">${schemeTplOptions(col.ka.scheme)}</select>
+            <button class="btn small" id="kaSaveTpl">Als Vorlage speichern</button>
+          </div>
+          <div class="hint">Vorlagen verwalten unter <b>Einstellungen → Noten</b>.</div>
         </div>
       </div>
     </div>
@@ -2462,19 +2558,23 @@ function renderKaBewertung(c, col) {
     save(); renderKaBewertung(c, col);
   };
 
-  // Bewertungsbogen
+  // Bewertungsbogen — die Auswahl „Vorlage" zeigt „Angepasst", sobald der Bogen abweicht
+  const refreshTpl = () => { document.getElementById('kaTpl').innerHTML = schemeTplOptions(col.ka.scheme); };
   body.querySelectorAll('.scheme-row').forEach(row => {
     const i = +row.dataset.i;
     const range = row.querySelector('.sr-range'), pct = row.querySelector('.sr-pct');
-    const setVal = v => { v = clamp(Math.round(v), 0, 100); col.ka.scheme[i].minPercent = v; range.value = v; pct.value = v; recompute(); refreshSchemePts(); };
+    const setVal = v => { v = clamp(Math.round(v), 0, 100); col.ka.scheme[i].minPercent = v; range.value = v; pct.value = v; recompute(); refreshSchemePts(); refreshTpl(); };
     range.oninput = () => setVal(+range.value);
     pct.oninput = () => setVal(+pct.value);
   });
-  document.getElementById('kaStdScheme').onclick = () => {
-    col.ka.scheme = STANDARD_SCHEME.map(r => ({ ...r }));
+  document.getElementById('kaTpl').onchange = e => {
+    const t = allSchemeTemplates().find(x => x.id === e.target.value); if (!t) return;
+    col.ka.scheme = cloneScheme(t.scheme);
     recompute(); renderKaBewertung(c, col);
-    toast('Standard-Bewertungsbogen eingesetzt.');
+    toast(`Vorlage „${t.name}" eingesetzt.`);
   };
+  document.getElementById('kaSaveTpl').onclick = () =>
+    openSchemeTemplateForm(null, { scheme: col.ka.scheme, onDone: () => renderKaBewertung(c, col) });
 
   document.getElementById('kaToEntry').onclick = () => go({ kaTab: 'eingabe' });
   document.getElementById('kaDelete').onclick = () => confirmDeleteKA(c, col);
