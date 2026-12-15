@@ -224,6 +224,7 @@ function startNewYear(take, cls, o) {
     const n = newCourse(c.subject, cls[c.id] || c.className);
     Object.assign(n, { id: c.id, scale: c.scale, weightHY1: c.weightHY1, weightHY2: c.weightHY2 });
     setCourseCats(n, courseCats(c).filter(k => k.std || k.weight > 0 || (c.cats || []).some(x => x.id === k.id)));
+    ['1', '2'].forEach(h => { const hw = hyCatWeights(c, h); if (hw) n.halfYears[h].catWeights = Object.assign({}, hw); });
     n.students = c.students.filter(studentActive).map(s => ({ id: s.id, firstName: s.firstName, lastName: s.lastName, entry: '', exit: '', info: o.notes ? (s.info || '') : '' }));
     sortStudents(n);
     if (o.seat && c.seating) n.seating = rasterClone(c.seating);

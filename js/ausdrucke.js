@@ -234,7 +234,7 @@ function pdNotenPage(c, o) {
   const foot = o.mean ? `<tfoot><tr><td></td><td class="pd-name">Ø Kurs</td>${all.map(d => `<td class="${d.cls || ''}">${pdG(d.mean(), c, true)}</td>`).join('')}</tr></tfoot>` : '';
 
   return `<section class="pp-sheet pd">
-    ${pdHead(pdCourseSub(c), 'Notenübersicht', `${scaleName(c.scale)} · Gewichtung ${esc(weightSummary(c))}<br>${hys.length === 2 ? 'Schuljahr' : hys[0] + '. Halbjahr'}`)}
+    ${pdHead(pdCourseSub(c), 'Notenübersicht', `${scaleName(c.scale)} · Gewichtung ${esc(weightSummary(c, false, hys.length === 1 ? hys[0] : null))}<br>${hys.length === 2 ? 'Schuljahr' : hys[0] + '. Halbjahr'}`)}
     ${c.students.length ? `<table class="pd-t" data-split="2"><thead>${head1}${head2}</thead><tbody>${rows}</tbody>${foot}</table>` : '<p>Keine Schüler:innen.</p>'}
     ${pdFoot(hasManual ? '* manuell festgelegt' : '')}
   </section>`;
@@ -333,7 +333,7 @@ function pdZeugnisPage(c, o) {
   }
 
   return `<section class="pp-sheet pd">
-    ${pdHead(pdCourseSub(c), `Zeugnisübersicht ${h === '2' ? '2. Halbjahr' : '1. Halbjahr'}`, `${scaleName(c.scale)} · Gewichtung ${esc(weightSummary(c))}<br>${people.length} Schüler:innen`)}
+    ${pdHead(pdCourseSub(c), `Zeugnisübersicht ${h === '2' ? '2. Halbjahr' : '1. Halbjahr'}`, `${scaleName(c.scale)} · Gewichtung ${esc(weightSummary(c, false, h))}<br>${people.length} Schüler:innen`)}
     ${people.length ? `<table class="pd-t" data-split="2"><thead><tr><th>Nr.</th><th class="pd-name">Name</th>${heads.map(x => `<th>${x}</th>`).join('')}${o.remark ? '<th class="pd-remark">Bemerkung</th>' : ''}</tr></thead>
       <tbody>${rows}</tbody></table>` : '<p>Keine aktiven Schüler:innen.</p>'}
     ${spiegel}

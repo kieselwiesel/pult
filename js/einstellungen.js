@@ -442,6 +442,11 @@ function moveCategory(from, to) {
       if (t) t.weight += f ? f.weight : 0; else list.push({ id: to, weight: f ? f.weight : 0 });
       setCourseCats(c, list.filter(x => x.id !== from));
     }
+    ['1', '2'].forEach(h => {
+      const hw = hyCatWeights(c, h);
+      if (!hw || hw[from] == null) return;
+      hw[to] = (Number(hw[to]) || 0) + (Number(hw[from]) || 0); delete hw[from];
+    });
   });
   Object.values(data.weightOverride || {}).forEach(byHy => Object.values(byHy || {}).forEach(ov => {
     if (!ov || typeof ov !== 'object' || ov[from] == null) return;

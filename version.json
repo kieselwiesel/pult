@@ -1,7 +1,14 @@
 {
-  "version": "1.1.5",
-  "date": "2026-11-27",
+  "version": "1.1.6",
+  "date": "2026-12-15",
   "changelog": [
+    {
+      "version": "1.1.6",
+      "date": "2026-12-15",
+      "changes": [
+        "Gewichtung der Notenkategorien (z. B. schriftlich/mündlich) jetzt auch je Halbjahr: unter Kurs bearbeiten → „Halbjahre unterschiedlich gewichten“. Berechnung, Kursansicht und Ausdrucke richten sich nach dem jeweiligen Halbjahr."
+      ]
+    },
     {
       "version": "1.1.5",
       "date": "2026-11-27",

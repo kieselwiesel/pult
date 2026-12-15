@@ -538,6 +538,9 @@ function applyBonus(base, sonstigeList, sId) {
    und wie stark sie zählen (Summe 100). Fehlt c.cats (ältere Daten), gilt
    weightWritten/weightOral. Beide Felder werden weiter mitgeführt, damit
    ältere Versionen und Ausdrucke stimmig bleiben.
+   Je Halbjahr kann die Gewichtung abweichen: c.halfYears[h].catWeights =
+   { catId: % }. Welche Kategorien der Kurs führt, bestimmt weiter c.cats;
+   fehlt eine davon in catWeights, zählt sie in dem Halbjahr 0 %.
 
    Rechnung: Kategorien ohne Note zählen nicht, ihr Anteil verteilt sich
    anteilig auf die übrigen. Kategorien mit 0 % werden angezeigt, zählen
@@ -574,10 +577,21 @@ function catGrpAttr(id) {
 function catGrpClass(id) { return id === 'schriftlich' ? 'grp-schrift' : id === 'muendlich' ? 'grp-muend' : 'grp-cat'; }
 function catGrpStyle(id) { return isStdCat(id) ? '' : `--cat:${catColor(id)}`; }
 
-/* Kategorien eines Kurses in fester Reihenfolge, mit Gewicht.
+/* Abweichende Gewichte eines Halbjahres ({ catId: % }) oder null */
+function hyCatWeights(course, hyKey) {
+  const hy = hyKey && (course.halfYears || {})[hyKey];
+  return hy && hy.catWeights && typeof hy.catWeights === 'object' ? hy.catWeights : null;
+}
+/* Werden die Halbjahre unterschiedlich gewichtet? */
+function hyWeightsSplit(course) {
+  const a = courseCats(course, '1'), b = courseCats(course, '2');
+  return a.some((k, i) => Math.abs(k.weight - b[i].weight) > 1e-9);
+}
+/* Kategorien eines Kurses in fester Reihenfolge, mit Gewicht — mit hyKey
+   die Gewichte dieses Halbjahres, sonst die des Kurses.
    Kategorien, in denen Noten stehen, die der Kurs aber nicht (mehr) führt,
    werden mit 0 % angehängt — so geht nie eine Note verloren. */
-function courseCats(course) {
+function courseCats(course, hyKey) {
   let list = Array.isArray(course.cats) && course.cats.length ? course.cats
     : [{ id: 'schriftlich', weight: course.weightWritten != null ? course.weightWritten : 40 },
        { id: 'muendlich', weight: course.weightOral != null ? course.weightOral : 60 }];
@@ -590,6 +604,8 @@ function courseCats(course) {
     hy.columns.forEach(col => { if (col.type !== 'zwischenstand') add(col.type, 0); });
     hy.sonstige.forEach(so => { if (so.scope && so.scope !== 'allgemein') add(so.scope, 0); });
   });
+  const hw = hyCatWeights(course, hyKey);
+  if (hw) out.forEach(k => k.weight = Number(hw[k.id]) || 0);
   return out;
 }
 /* Gewichte eines Kurses setzen; hält weightWritten/weightOral mit */
@@ -598,16 +614,19 @@ function setCourseCats(course, list) {
   const w = id => (course.cats.find(x => x.id === id) || { weight: 0 }).weight;
   course.weightWritten = w('schriftlich'); course.weightOral = w('muendlich');
 }
-/* Gewichtung als Kurztext: „40/60" bei zwei Kategorien, sonst „Schriftlich 40 % · …" */
-function weightSummary(course, long) {
-  const cats = courseCats(course);
-  if (cats.length === 2 && !long) return `${cats[0].weight}/${cats[1].weight}`;
+/* Gewichtung als Kurztext: „40/60" bei zwei Kategorien, sonst „Schriftlich 40 % · …".
+   Ohne hyKey und mit unterschiedlichen Halbjahren: „1. HJ 40/60 · 2. HJ 50/50" */
+function weightSummary(course, long, hyKey) {
+  if (!hyKey && hyWeightsSplit(course))
+    return ['1', '2'].map(h => `${h}. HJ ${weightSummary(course, long, h)}`).join(long ? ' — ' : ' · ');
+  const cats = courseCats(course, hyKey);
+  if (cats.length === 2 && !long) return `${fmtNum(cats[0].weight)}/${fmtNum(cats[1].weight)}`;
   return cats.map(k => `${k.name} ${fmtNum(k.weight)} %`).join(' · ');
 }
 /* Gewichte einer Person (individuell oder vom Kurs).
    weightOverride[sId][hyKey]: Zahl (alt: % schriftlich) oder { catId: % } */
 function getWeight(course, sId, hyKey) {
-  const cats = courseCats(course);
+  const cats = courseCats(course, hyKey);
   const map = {}; cats.forEach(k => map[k.id] = k.weight);
   const ov = (data.weightOverride[sId] || {})[hyKey];
   let custom = false;
@@ -649,9 +668,10 @@ function weightPill(col, style) {
   return lbl ? ` <span class="pill" style="font-size:9px;padding:1px 5px;vertical-align:middle;${style||''}" title="${esc(weightTitle(col))}">${lbl}</span>` : '';
 }
 
-/* Erklärung zum festen Anteil einer Note — Bezug ist das Kursgewicht ihrer Kategorie */
-function fixedPctHint(c, catId, p) {
-  const k = courseCats(c).find(x => x.id === catId) || Object.assign({}, catDef(catId), { weight: 0 });
+/* Erklärung zum festen Anteil einer Note — Bezug ist das Kursgewicht ihrer
+   Kategorie im (angezeigten) Halbjahr */
+function fixedPctHint(c, catId, p, hyKey) {
+  const k = courseCats(c, hyKey || route.hy).find(x => x.id === catId) || Object.assign({}, catDef(catId), { weight: 0 });
   const b = k.weight;
   if (!b) return `Anteil an der Gesamtnote. ${k.name} zählt in diesem Kurs derzeit 0 % — die Note wirkt sich nicht aus.`;
   const others = k.std ? `übrigen ${k.adj}en Noten` : `übrigen Noten in „${k.name}“`;
@@ -705,7 +725,7 @@ function weighEntries(entries, blockPct) {
 function computeHalf(course, hyKey, sId, extra) {
   const hy = course.halfYears[hyKey];
   const wt = getWeight(course, sId, hyKey);
-  const blocks = courseCats(course).map(cat => {
+  const blocks = courseCats(course, hyKey).map(cat => {
     let ent = blockEntries(hy.columns.filter(c => c.type === cat.id), sId);
     if (extra && extra.type === cat.id) ent = ent.concat({ col: { id: '__sim' }, v: extra.value });
     return { id: cat.id, cat, ent, weight: wt.map[cat.id] || 0 };
@@ -2074,7 +2094,7 @@ function renderCourse() {
     <div class="page-head">
       <div>
         <h1>${esc(c.subject)} <span style="color:var(--ink-faint);font-weight:600">${esc(c.className)}</span></h1>
-        <div class="sub">${scaleName(c.scale)} · Gewichtung ${courseCats(c).map(k => `${fmtNum(k.weight)}% ${esc(k.std ? k.short : k.name)}`).join(' · ')}${route.hy==='2'?` · Endjahr ${c.weightHY1}/${c.weightHY2}`:''}</div>
+        <div class="sub">${scaleName(c.scale)} · Gewichtung ${courseCats(c, route.hy).map(k => `${fmtNum(k.weight)}% ${esc(k.std ? k.short : k.name)}`).join(' · ')}${route.hy==='2'?` · Endjahr ${c.weightHY1}/${c.weightHY2}`:''}</div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn small" id="btnZwischen">+ Zwischenstand</button>
@@ -2174,7 +2194,7 @@ function bindSegWithMore(id, onPick) {
 function catPickerHtml(c, id, cur, opts) {
   opts = opts || {};
   const order = opts.order || ['schriftlich', 'muendlich'];
-  const cats = courseCats(c);
+  const cats = courseCats(c, route.hy);
   const cl = opts.customLabel || (k => k.name + (k.weight ? '' : ' (0 %)'));
   const items = (opts.lead || [])
     .concat(order.map(k => [k, (opts.labels || {})[k] || catName(k)]))
@@ -2682,7 +2702,7 @@ function renderTable(c) {
   const isSimpel = route.view === 'simpel';
   const isGesamt = route.view === 'gesamt';
   const isZsView = route.view === 'zs';
-  const cats = courseCats(c);
+  const cats = courseCats(c, route.hy);
   const viewCat = cats.find(k => k.id === route.view) || null;   // Ansicht einer einzelnen Kategorie
   const colsOf = id => hy.columns.filter(x => x.type === id);
   const sonstOf = scope => hy.sonstige.filter(x => x.scope === scope);
@@ -2955,7 +2975,7 @@ function openCalcGesamt(c, s, name) {
     return `<div class="cs-line cs-sub"><span>Bonus: ${esc(so.label)} (${so.percent}%, Pkt ${sv??'–'})</span><span class="cs-vals">${sv!=null&&base!=null&&sv>base?'wirkt':'—'}</span></div>`;
   }).join('');
 
-  const cats = courseCats(c);
+  const cats = courseCats(c, hyKey);
   const baseList = () => cats.map(k => ({ id: k.id, weight: k.weight }));
   const wl = cats.map(k => ({ id: k.id, weight: wt.map[k.id] || 0 }));
   const blockHtml = b => `<div class="calc-block" style="${isStdCat(b.id) ? '' : `border-left:4px solid ${b.cat.color}`}">
@@ -2972,7 +2992,7 @@ function openCalcGesamt(c, s, name) {
       <div class="field">
         <label>Gewichtung für ${name}${wt.custom?' (individuell)':''}</label>
         <div id="cwRows"></div>
-        ${wt.custom?`<button class="btn small" id="cwReset" style="margin-top:8px">Auf Kurs-Standard (${esc(weightSummary(c))}) zurück</button>`:`<div class="hint">Standard aus Kurs: ${esc(weightSummary(c))}. Änderung gilt nur für ${name}.</div>`}
+        ${wt.custom?`<button class="btn small" id="cwReset" style="margin-top:8px">Auf Kurs-Standard (${esc(weightSummary(c, false, hyKey))}) zurück</button>`:`<div class="hint">Standard aus Kurs: ${esc(weightSummary(c, false, hyKey))}. Änderung gilt nur für ${name}.</div>`}
       </div>
 
       ${listSonst('allgemein', comp.gesamt)}
@@ -3604,7 +3624,7 @@ function openAddMenu(c) {
 /* „Kategorie-Note": eigene Kategorie wählen (oder anlegen), dann die Note anlegen.
    Eine Kategorie, die der Kurs noch nicht führt, kommt mit 0 % hinzu. */
 function openCatNotePicker(c) {
-  const inCourse = courseCats(c).filter(k => !k.std);
+  const inCourse = courseCats(c, route.hy).filter(k => !k.std);
   const others = customCats().filter(k => !inCourse.some(x => x.id === k.id));
   const row = (k, sub) => `<button class="btn menu-btn" data-cat="${esc(k.id)}"><span><i class="cat-dot" style="background:${k.color}"></i>${esc(k.name)}</span><small>${sub}</small></button>`;
   modal('Kategorie-Note', `
@@ -3874,10 +3894,13 @@ function openCourseForm(course, draft) {
   const cd = courseDefaults();
   const c = course || { subject: '', className: '', scale: cd.scale, weightHY1: cd.weightHY1, weightHY2: 100 - cd.weightHY1 };
   const d = draft || {};
-  const wl = d.wl || (editing ? courseCats(c).map(k => ({ id: k.id, weight: k.weight })) : defaultCatList());
+  const wl = d.wl || (editing ? courseCats(c, '1').map(k => ({ id: k.id, weight: k.weight })) : defaultCatList());
+  /* 2. Halbjahr: eigene Liste mit denselben Kategorien; zählt nur, wenn split */
+  const wl2 = d.wl2 || (editing ? courseCats(c, '2').map(k => ({ id: k.id, weight: k.weight })) : wl.map(x => Object.assign({}, x)));
+  let split = d.split != null ? d.split : editing && hyWeightsSplit(c);
   const h1v = d.h1 != null ? d.h1 : c.weightHY1;
   let color = d.color != null ? d.color : editing ? courseColorIndex(c.id) : freeCourseColor();
-  const pending = () => ({ subject: val('fSubject'), className: val('fClass'), scale: val('fScale'), h1: clamp(parseInt(val('fH1')) || 0, 0, 100), wl, color });
+  const pending = () => ({ subject: val('fSubject'), className: val('fClass'), scale: val('fScale'), h1: clamp(parseInt(val('fH1')) || 0, 0, 100), wl, wl2, split, color });
   modal(editing ? 'Kurs bearbeiten' : 'Neuer Kurs', `
     <div class="row2">
       <div class="field"><label>Fach</label><input id="fSubject" type="text" value="${esc(d.subject != null ? d.subject : c.subject)}" placeholder="z. B. Mathematik"></div>
@@ -3899,8 +3922,14 @@ function openCourseForm(course, draft) {
     </div>
     <div class="field">
       <label>Kategorien und Gewichtung</label>
+      <div class="hint" id="fCatsHead1"${split ? '' : ' hidden'}><b>1. Halbjahr</b></div>
       <div id="fCats"></div>
+      <div id="fCats2Wrap"${split ? '' : ' hidden'}>
+        <div class="hint" style="margin-top:10px"><b>2. Halbjahr</b></div>
+        <div id="fCats2"></div>
+      </div>
       <select id="fCatAdd" style="margin-top:8px"></select>
+      <label class="check-row" style="margin-top:10px"><input type="checkbox" id="fSplit" ${split ? 'checked' : ''}><span>Halbjahre unterschiedlich gewichten</span></label>
       <div class="hint">Kategorien mit 0 % bleiben sichtbar, zählen aber nicht. Hat eine Kategorie noch keine Note, verteilt sich ihr Anteil auf die übrigen. Eigene Kategorien lassen sich aus dem Kurs nehmen, solange dort keine Leistungen stehen.</div>
     </div>
     <div class="field">
@@ -3918,7 +3947,9 @@ function openCourseForm(course, draft) {
       const subject = val('fSubject').trim(), className = val('fClass').trim();
       if (!subject) return toast('Bitte ein Fach angeben.');
       const t = rows.total();
-      if (Math.abs(t - 100) > 1e-9) return toast(`Die Gewichte ergeben ${fmtNum(t)} % — bitte auf 100 % bringen.`);
+      if (Math.abs(t - 100) > 1e-9) return toast(`Die Gewichte${split ? ' im 1. Halbjahr' : ''} ergeben ${fmtNum(t)} % — bitte auf 100 % bringen.`);
+      const t2 = rows2.total();
+      if (split && Math.abs(t2 - 100) > 1e-9) return toast(`Die Gewichte im 2. Halbjahr ergeben ${fmtNum(t2)} % — bitte auf 100 % bringen.`);
       const h1 = clamp(parseInt(val('fH1')) || 0, 0, 100);
       const scale = val('fScale') || 'punkte';
       const target = editing ? c : newCourse(subject, className);
@@ -3926,14 +3957,33 @@ function openCourseForm(course, draft) {
       target.weightHY1 = h1; target.weightHY2 = 100 - h1;
       target.color = color;
       setCourseCats(target, wl);
+      /* 2. Halbjahr nur speichern, wenn es wirklich abweicht */
+      delete target.halfYears['1'].catWeights;
+      const differs = split && wl2.some(x => Math.abs(x.weight - ((wl.find(y => y.id === x.id) || {}).weight || 0)) > 1e-9);
+      if (differs) { const m = {}; wl2.forEach(x => m[x.id] = clamp(Number(x.weight) || 0, 0, 100)); target.halfYears['2'].catWeights = m; }
+      else delete target.halfYears['2'].catWeights;
       if (!editing) data.courses.push(target);
       save(); closeModal(); render();
     }},
   ]);
+  /* Kategorie aus einer Liste genommen → auch aus der anderen */
+  const dropFrom = (list, id, r) => { const i = list.findIndex(y => y.id === id); if (i >= 0) { list.splice(i, 1); r.redraw(); } };
   const rows = catWeightRows(document.getElementById('fCats'), wl, {
     removable: id => !editing || catUseInCourse(c, id) === 0,
-    onRemove: () => fillAdd(),
+    onRemove: id => { dropFrom(wl2, id, rows2); fillAdd(); },
   });
+  const rows2 = catWeightRows(document.getElementById('fCats2'), wl2, {
+    removable: id => !editing || catUseInCourse(c, id) === 0,
+    onRemove: id => { dropFrom(wl, id, rows); fillAdd(); },
+  });
+  const splitBox = document.getElementById('fSplit');
+  splitBox.onchange = () => {
+    split = splitBox.checked;
+    /* beim Einschalten startet das 2. Halbjahr mit den Werten des 1. */
+    if (split) { wl2.forEach(x => x.weight = (wl.find(y => y.id === x.id) || {}).weight || 0); rows2.redraw(); }
+    document.getElementById('fCats2Wrap').hidden = !split;
+    document.getElementById('fCatsHead1').hidden = !split;
+  };
   /* weitere Kategorien zum Kurs hinzufügen (oder eine neue anlegen) */
   const addSel = document.getElementById('fCatAdd');
   const fillAdd = () => {
@@ -3946,10 +3996,10 @@ function openCourseForm(course, draft) {
     if (!v) return;
     if (v === '__new') {
       const dr = pending();
-      openCategoryForm(null, id => { wl.push({ id, weight: 0 }); openCourseForm(course, dr); }, () => openCourseForm(course, dr));
+      openCategoryForm(null, id => { wl.push({ id, weight: 0 }); wl2.push({ id, weight: 0 }); openCourseForm(course, dr); }, () => openCourseForm(course, dr));
       return;
     }
-    wl.push({ id: v, weight: 0 }); rows.redraw(); fillAdd();
+    wl.push({ id: v, weight: 0 }); wl2.push({ id: v, weight: 0 }); rows.redraw(); rows2.redraw(); fillAdd();
   };
   document.querySelectorAll('#fColor [data-col]').forEach(b => b.onclick = () => {
     color = +b.dataset.col;
